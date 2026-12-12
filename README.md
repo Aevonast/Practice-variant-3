@@ -2,16 +2,18 @@
 
 Вариант 3. Приложение для учёта личных расходов и месячных бюджетов на ASP.NET Core Web API, Entity Framework Core, SQLite и Vue 3.
 
-## Запуск
+## Локальный запуск
 
-Для запуска из корня проекта понадобится .NET 10 SDK.
+Установите .NET 10 SDK и выполните команду из корня проекта.
 
 ```sh
 dotnet run --project src/PersonalFinance.Api
 ```
 
+Дождитесь сообщения `Now listening on: http://localhost:5088`. Оставьте сервер запущенным и откройте нужную страницу на том же компьютере.
+
 - [Интерфейс](http://localhost:5088/)
-- [Swagger UI](http://localhost:5088/swagger)
+- [Swagger UI](http://localhost:5088/swagger/index.html)
 - [Спецификация OpenAPI](http://localhost:5088/swagger/v1/swagger.json)
 
 При первом запуске EF Core применит начальную миграцию и создаст пустую базу `src/PersonalFinance.Api/App_Data/finance.db`. Путь можно задать через `ConnectionStrings__Finance`. Интерфейс на Vue 3.5.47 обслуживается из `wwwroot` в том же процессе.

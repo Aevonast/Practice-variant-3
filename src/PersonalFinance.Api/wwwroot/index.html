@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#142c46">
+    <title>Личный бюджет</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./styles.css?v=3">
+    <script type="module" src="./app.js?v=3"></script>
+</head>
+<body>
+    <noscript>Для интерфейса нужен JavaScript. <a href="/swagger">Открыть Swagger</a></noscript>
+    <div id="app" class="layout" v-cloak>
+        <aside class="sidebar">
+            <a class="brand" href="#overview">
+                <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>Личный бюджет</span>
+            </a>
+            <nav class="navigation" aria-label="Разделы">
+                <a v-for="tab in navigation" :key="tab.key" :href="'#' + tab.key"
+                   :aria-current="page === tab.key ? 'page' : undefined">
+                    <span class="nav-icon" aria-hidden="true">{{ tab.icon }}</span>
+                    <span>{{ tab.label }}</span>
+                </a>
+            </nav>
+            <a class="api-link" href="/swagger">Документация API <span aria-hidden="true">↗</span></a>
+        </aside>
+
+        <main class="main">
+            <header class="page-header">
+                <h1>{{ pageTitle }}</h1>
+                <div class="header-actions">
+                    <label v-if="page === 'overview'" class="filter-field">
+                        <span>Месяц</span>
+                        <input type="month" v-model="month" aria-label="Месяц обзора">
+                    </label>
+                    <button v-if="page === 'categories'" class="button primary" type="button" @click="openForm('category')">
+                        <span aria-hidden="true">+</span> Добавить категорию
+                    </button>
+                    <button v-else-if="page === 'items'" class="button primary" type="button" @click="openForm('item')">
+                        <span aria-hidden="true">+</span> Добавить статью
+                    </button>
+                    <button v-else class="button primary" type="button" @click="openForm('transaction')">
+                        <span aria-hidden="true">+</span> Добавить расход
+                    </button>
+                </div>
+            </header>
+
+            <div v-if="page === 'transactions'" class="ledger-controls">
+                <div class="segments" role="group" aria-label="Период транзакций">
+                    <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">Всё время</button>
+                    <button type="button" :aria-pressed="filter === 'day'" @click="filter = 'day'">За день</button>
+                    <button type="button" :aria-pressed="filter === 'month'" @click="filter = 'month'">За месяц</button>
+                </div>
+                <label v-if="filter === 'day'" class="filter-field">
+                    <span>Дата</span>
+                    <input type="date" v-model="day" aria-label="Дата транзакций">
+                </label>
+                <label v-if="filter === 'month'" class="filter-field">
+                    <span>Месяц</span>
+                    <input type="month" v-model="month" aria-label="Месяц транзакций">
+                </label>
+            </div>
+
+            <div v-if="loading" class="panel empty" role="status">Загрузка…</div>
+            <div v-else-if="loadError" class="panel empty" role="alert">
+                <p>{{ loadError }}</p>
+                <button class="button secondary" type="button" @click="reload">Повторить</button>
+            </div>
+
+            <template v-else-if="page === 'overview'">
+                <div class="metrics">
+                    <section class="metric metric-main">
+                        <h2>Расходы за месяц</h2>
+                        <strong class="metric-value">{{ cash(totals.spent) }}</strong>
+                        <p>Операций за месяц <strong>{{ entries.length }}</strong></p>
+                    </section>
+                    <section class="metric">
+                        <h2>Бюджет на месяц</h2>
+                        <strong class="metric-value">{{ cash(totals.budget) }}</strong>
+                        <p>Активных категорий <strong>{{ budgets.length }}</strong></p>
+                    </section>
+                    <section class="metric">
+                        <h2>Остаток бюджета</h2>
+                        <strong class="metric-value" :class="{ 'text-negative': totals.remaining < 0 }">{{ cash(totals.remaining) }}</strong>
+                        <p>По активным категориям</p>
+                    </section>
+                </div>
+
+                <div class="dashboard-grid">
+                    <section class="panel budget-panel">
+                        <header class="section-header">
+                            <h2>Бюджеты категорий</h2>
+                            <a class="subtle-link" href="#categories">Категории <span aria-hidden="true">↗</span></a>
+                        </header>
+                        <ul v-if="budgets.length" class="budget-list">
+                            <li v-for="budget in budgets" :key="budget.categoryId"
+                                :style="{ '--category-budget-color': budgetColors[(budget.categoryId - 1) % budgetColors.length] }"
+                                :class="{ 'near-budget': budget.remaining >= 0 && progress(budget) >= 90, 'over-budget': budget.remaining < 0 }">
+                                <div class="budget-row">
+                                    <strong>{{ budget.name }}</strong>
+                                    <span class="budget-amount">
+                                        <strong>{{ cash(budget.spent) }}</strong>
+                                        <span>из {{ cash(budget.monthlyBudget) }}</span>
+                                    </span>
+                                </div>
+                                <div class="progress-track" aria-hidden="true">
+                                    <span :style="{ width: progress(budget) + '%' }"></span>
+                                </div>
+                            </li>
+                        </ul>
+                        <div v-else class="empty panel-empty">
+                            <p>Добавьте активную категорию, чтобы задать месячный бюджет.</p>
+                            <button type="button" class="button secondary" @click="openForm('category')">Добавить категорию</button>
+                        </div>
+                    </section>
+
+                    <section v-if="daily" class="panel day-panel">
+                        <header class="section-header">
+                            <h2>Расходы за день</h2>
+                            <input type="date" v-model="day" aria-label="Дата дневного итога">
+                        </header>
+                        <div class="day-detail">
+                            <strong class="day-value">{{ cash(daily.total) }}</strong>
+                            <span class="sticker" :class="'sticker-' + daily.badge">{{ badgeLabels[daily.badge] }}</span>
+                        </div>
+                        <ul class="day-legend" aria-label="Пороги расходов">
+                            <li><span class="dot dot-green"></span> &lt; 500 ₽</li>
+                            <li><span class="dot dot-yellow"></span> 500–2 000 ₽</li>
+                            <li><span class="dot dot-red"></span> Свыше 2 000 ₽</li>
+                        </ul>
+                        <button class="subtle-link day-link" type="button" @click="viewDailyTransactions">
+                            Операции за день <span aria-hidden="true">→</span>
+                        </button>
+                    </section>
+                </div>
+
+                <section class="panel journal-panel">
+                    <header class="section-header">
+                        <h2>Недавние транзакции</h2>
+                        <a class="subtle-link" href="#transactions" @click="filter = 'all'">Все транзакции <span aria-hidden="true">↗</span></a>
+                    </header>
+                    <transaction-table v-if="recent.length" :entries="recent"></transaction-table>
+                    <div v-else class="empty">В этом месяце пока нет расходов.</div>
+                </section>
+            </template>
+
+            <template v-else-if="page === 'transactions'">
+                <div v-if="daily" class="panel daily-banner">
+                    <div>
+                        <span class="muted">Расходы за {{ displayDate(daily.date) }}</span>
+                        <strong>{{ cash(daily.total) }}</strong>
+                    </div>
+                    <span class="sticker" :class="'sticker-' + daily.badge">{{ badgeLabels[daily.badge] }}</span>
+                </div>
+                <section class="panel journal-panel" aria-label="Список транзакций">
+                    <transaction-table v-if="entries.length" :entries="entries" editable
+                        @edit="openForm('transaction', $event)" @remove="openForm('transaction', $event, true)">
+                    </transaction-table>
+                    <div v-else class="empty">За выбранный период расходов нет.</div>
+                </section>
+            </template>
+
+            <section v-else-if="page === 'categories'" class="panel journal-panel" aria-label="Список категорий">
+                <div v-if="categories.length" class="table-wrap">
+                    <table class="data-table directory-table" role="table">
+                        <thead role="rowgroup"><tr role="row"><th>Название</th><th class="amount">Бюджет в месяц</th><th>Статус</th><th class="actions-heading">Действия</th></tr></thead>
+                        <tbody role="rowgroup">
+                            <tr v-for="category in categories" :key="category.id" role="row">
+                                <th scope="row" class="entry-title">{{ category.name }}</th>
+                                <td class="amount">{{ cash(category.monthlyBudget) }}</td>
+                                <td class="directory-status"><span class="status" :class="{ active: category.isActive }">{{ category.isActive ? "Активна" : "Неактивна" }}</span></td>
+                                <td class="row-actions">
+                                    <button type="button" @click="openForm('category', category)">Изменить</button>
+                                    <button type="button" @click="openForm('category', category, true)">Удалить</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div v-else class="empty">Категорий пока нет.</div>
+            </section>
+
+            <section v-else class="panel journal-panel" aria-label="Список статей">
+                <div v-if="items.length" class="table-wrap">
+                    <table class="data-table directory-table" role="table">
+                        <thead role="rowgroup"><tr role="row"><th>Название</th><th>Категория</th><th>Статус</th><th class="actions-heading">Действия</th></tr></thead>
+                        <tbody role="rowgroup">
+                            <tr v-for="item in items" :key="item.id" role="row">
+                                <th scope="row" class="entry-title">{{ item.name }}</th>
+                                <td class="category-cell">{{ item.categoryName }}</td>
+                                <td class="directory-status"><span class="status" :class="{ active: item.isActive }">{{ item.isActive ? "Активна" : "Неактивна" }}</span></td>
+                                <td class="row-actions">
+                                    <button type="button" @click="openForm('item', item)">Изменить</button>
+                                    <button type="button" @click="openForm('item', item, true)">Удалить</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div v-else class="empty">Статей расходов пока нет.</div>
+            </section>
+        </main>
+
+        <dialog ref="dialog" class="dialog" aria-labelledby="dialog-title" @cancel.prevent="closeUnlessSaving">
+            <form v-if="form" @submit.prevent="saveForm">
+                <header class="dialog-header">
+                    <h2 id="dialog-title">{{ dialogTitle }}</h2>
+                    <button type="button" class="close-button" aria-label="Закрыть" :disabled="saving" @click="closeUnlessSaving">×</button>
+                </header>
+
+                <div v-if="form.remove" class="dialog-body">
+                    <p class="delete-target">{{ form.row.name || form.row.expenseItemName }}</p>
+                    <p v-if="form.kind === 'transaction'" class="muted">{{ displayDate(form.row.date) }} · {{ cash(form.row.amount) }}</p>
+                </div>
+                <div v-else class="dialog-body">
+                    <label v-if="form.kind !== 'transaction'" class="field">
+                        <span>Название</span>
+                        <input type="text" v-model="form.values.name" required autofocus>
+                    </label>
+
+                    <label v-if="form.kind === 'category'" class="field">
+                        <span>Месячный бюджет, ₽</span>
+                        <input type="number" v-model="form.values.monthlyBudget" min="0" step="0.01" required>
+                    </label>
+
+                    <template v-if="form.kind === 'item'">
+                        <label class="field">
+                            <span>Категория</span>
+                            <select v-model="form.values.categoryId" :disabled="loadingReferences" required>
+                                <option value="" disabled>Выберите категорию</option>
+                                <option v-for="category in references" :key="category.id" :value="category.id">{{ category.name }}</option>
+                            </select>
+                        </label>
+                        <p v-if="!loadingReferences && !references.length && !formError" class="field-help">
+                            Сначала <a href="#categories" @click.prevent="goToFromForm('categories')">добавьте категорию</a>.
+                        </p>
+                    </template>
+
+                    <label v-if="form.kind !== 'transaction'" class="check-field">
+                        <input type="checkbox" v-model="form.values.isActive">
+                        <span>Активная</span>
+                    </label>
+
+                    <template v-if="form.kind === 'transaction'">
+                        <div class="form-pair">
+                            <label class="field">
+                                <span>Дата</span>
+                                <input type="date" v-model="form.values.date" required autofocus>
+                            </label>
+                            <label class="field">
+                                <span>Сумма, ₽</span>
+                                <input type="number" v-model="form.values.amount" min="0.01" step="0.01" required>
+                            </label>
+                        </div>
+                        <label class="field">
+                            <span>Статья расхода</span>
+                            <select v-model="form.values.expenseItemId" :disabled="articleLocked || loadingReferences" required>
+                                <option value="" disabled>Выберите статью</option>
+                                <option v-for="item in availableArticles" :key="item.id" :value="item.id">{{ item.name }} · {{ item.categoryName }}</option>
+                            </select>
+                        </label>
+                        <p v-if="articleLocked" class="field-help">Текущая статья неактивна. Можно изменить дату, сумму и комментарий.</p>
+                        <p v-else-if="!loadingReferences && !availableArticles.length && !formError" class="field-help">
+                            Сначала <a href="#items" @click.prevent="goToFromForm('items')">добавьте или активируйте статью</a>.
+                        </p>
+                        <label class="field">
+                            <span>Комментарий <small>необязательно</small></span>
+                            <input type="text" v-model="form.values.comment">
+                        </label>
+                    </template>
+                </div>
+
+                <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+
+                <footer class="dialog-footer">
+                    <button type="button" class="button secondary" :disabled="saving" @click="closeUnlessSaving">Отмена</button>
+                    <button type="submit" class="button" :class="form.remove ? 'danger' : 'primary'" :disabled="cannotSave">
+                        {{ saving ? "Сохранение…" : form.remove ? "Удалить" : "Сохранить" }}
+                    </button>
+                </footer>
+            </form>
+        </dialog>
+    </div>
+
+    <template id="transaction-table">
+        <div class="table-wrap">
+            <table class="data-table transaction-table" role="table">
+                <thead role="rowgroup">
+                    <tr role="row"><th>Дата</th><th>Статья расхода</th><th>Категория</th><th>Комментарий</th>
+                        <th class="amount">Сумма</th><th v-if="editable" class="actions-heading">Действия</th></tr>
+                </thead>
+                <tbody role="rowgroup">
+                    <tr v-for="entry in entries" :key="entry.id" role="row">
+                        <td class="date-cell"><time :datetime="entry.date">{{ displayDate(entry.date) }}</time></td>
+                        <th scope="row" class="entry-title">{{ entry.expenseItemName }}</th>
+                        <td class="category-cell"><span class="category-label">{{ entry.categoryName }}</span></td>
+                        <td class="muted entry-comment" :class="{ 'no-comment': !entry.comment }">{{ entry.comment || "—" }}</td>
+                        <td class="amount"><strong>{{ cash(entry.amount) }}</strong></td>
+                        <td v-if="editable" class="row-actions">
+                            <button type="button" @click="$emit('edit', entry)">Изменить</button>
+                            <button type="button" @click="$emit('remove', entry)">Удалить</button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </template>
+</body>
+</html>
